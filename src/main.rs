@@ -22,28 +22,28 @@ fn main() {
 
     let binary_name = args.next().unwrap();
 
-    if env::var_os("BORSAN_CXX_WRAPPER").is_some_and(|v| *v == *binary_name) {
+    if env::var_os("CS_CXX_WRAPPER").is_some_and(|v| *v == *binary_name) {
         return phase_cc(args, true);
     }
 
-    if env::var_os("BORSAN_CC_WRAPPER").is_some_and(|v| *v == *binary_name) {
+    if env::var_os("CS_CC_WRAPPER").is_some_and(|v| *v == *binary_name) {
         return phase_cc(args, false);
     }
 
-    if env::var_os("BORSAN_CALLED_FROM_SETUP").is_some() {
+    if env::var_os("CS_CALLED_FROM_SETUP").is_some() {
         phase_rustc(args, RustcPhase::Setup);
         return;
     }
 
     let Some(first) = args.next() else {
         show_error!(
-            "`cargo-borsan` called without first argument; please only invoke this binary through `cargo borsan`"
+            "`cargo-sanitize` called without first argument; please only invoke this binary through `cargo sanitize`"
         )
     };
 
     // The way rustdoc invokes rustc is indistinguishable from the way cargo invokes rustdoc by the
     // arguments alone. `phase_cargo_rustdoc` sets this environment variable to let us disambiguate.
-    if env::var_os("BORSAN_CALLED_FROM_RUSTDOC").is_some() {
+    if env::var_os("CS_CALLED_FROM_RUSTDOC").is_some() {
         // ...however, we then also see this variable when rustdoc invokes us as the testrunner!
         // In that case the first argument is `runner` and there are no more arguments.
         match first.as_str() {
@@ -54,8 +54,8 @@ fn main() {
             }
             _ => {
                 show_error!(
-                    "`cargo-borsan` failed to recognize which phase of the build process this is, please report a bug.\n\
-                    We are inside BORSAN_CALLED_FROM_RUSTDOC.\n\
+                    "`cargo-sanitize` failed to recognize which phase of the build process this is, please report a bug.\n\
+                    We are inside CS_CALLED_FROM_RUSTDOC.\n\
                     The command-line arguments were: {:#?}",
                     Vec::from_iter(env::args()),
                 );
@@ -65,10 +65,10 @@ fn main() {
     }
 
     match first.as_str() {
-        "borsan" | "bsan" => phase_cargo_bsan(args),
+        "sanitize" => phase_cargo_sanitize(args),
         arg if arg == env::var("RUSTC").unwrap_or_else(|_| {
             show_error!(
-                "`cargo-borsan` called without RUSTC set; please only invoke this binary through `cargo borsan`"
+                "`cargo-sanitize` called without RUSTC set; please only invoke this binary through `cargo sanitize`"
             )
         }) => {
             // If the first arg is equal to the RUSTC env variable (which should be set at this
@@ -84,7 +84,7 @@ fn main() {
         }
         _ => {
             show_error!(
-                "`cargo-borsan` failed to recognize which phase of the build process this is, please report a bug.\nThe command-line arguments were: {:#?}",
+                "`cargo-sanitize` failed to recognize which phase of the build process this is, please report a bug.\nThe command-line arguments were: {:#?}",
                 Vec::from_iter(env::args()),
             );
         }

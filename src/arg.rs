@@ -10,7 +10,10 @@ pub fn has_arg_flag(name: &str) -> bool {
 
 /// Determines how many times a `--flag` is present.
 pub fn num_arg_flag(name: &str) -> usize {
-    env::args().take_while(|val| val != "--").filter(|val| val == name).count()
+    env::args()
+        .take_while(|val| val != "--")
+        .filter(|val| val == name)
+        .count()
 }
 
 /// Yields all values of command line flag `name` as `Ok(arg)`, and all other arguments except
@@ -22,7 +25,10 @@ pub struct ArgSplitFlagValue<'a, I> {
 
 impl<'a, I: Iterator> ArgSplitFlagValue<'a, I> {
     fn new(args: I, name: &'a str) -> Self {
-        Self { args: Some(args), name }
+        Self {
+            args: Some(args),
+            name,
+        }
     }
 }
 
@@ -80,11 +86,9 @@ impl<'a, I: Iterator<Item = String> + 'a> ArgSplitFlagValue<'a, I> {
         args: I,
         name: &'a str,
     ) -> impl Iterator<Item = Result<String, String>> + 'a {
-        ArgSplitFlagValue::new(args.map(Cow::Owned), name).map(|x| {
-            match x {
-                Ok(s) => Ok(s.into_owned()),
-                Err(s) => Err(s.into_owned()),
-            }
+        ArgSplitFlagValue::new(args.map(Cow::Owned), name).map(|x| match x {
+            Ok(s) => Ok(s.into_owned()),
+            Err(s) => Err(s.into_owned()),
         })
     }
 }
@@ -94,12 +98,10 @@ impl<'x: 'a, 'a, I: Iterator<Item = &'x str> + 'a> ArgSplitFlagValue<'a, I> {
         args: I,
         name: &'a str,
     ) -> impl Iterator<Item = Result<&'x str, &'x str>> + 'a {
-        ArgSplitFlagValue::new(args.map(Cow::Borrowed), name).map(|x| {
-            match x {
-                Ok(Cow::Borrowed(s)) => Ok(s),
-                Err(Cow::Borrowed(s)) => Err(s),
-                _ => panic!("iterator converted borrowed to owned"),
-            }
+        ArgSplitFlagValue::new(args.map(Cow::Borrowed), name).map(|x| match x {
+            Ok(Cow::Borrowed(s)) => Ok(s),
+            Err(Cow::Borrowed(s)) => Err(s),
+            _ => panic!("iterator converted borrowed to owned"),
         })
     }
 }

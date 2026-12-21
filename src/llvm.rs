@@ -3,12 +3,10 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::{fs, io};
 
-use regex::Regex;
-use rustc_version::{LlvmVersion, VersionMeta};
-
-use crate::phases::{bsan_cflags, bsan_ldflags};
 use crate::setup::{Dependencies, EnvConfig};
 use crate::util::{Sysroot, assert_host_bin, expect_env_path, show_error, show_error_cmd, *};
+use regex::Regex;
+use rustc_version::{LlvmVersion, VersionMeta};
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct LlvmTools {
@@ -37,12 +35,17 @@ impl LlvmTools {
         // llvm-symbolizer is versioned independent to LLVM
         let llvm_symbolizer = assert_host_bin(host_sysroot, "llvm-symbolizer");
 
-        LlvmTools { clang, libclang_dir: sysroot_libdir, llvm_symbolizer, lld }
+        LlvmTools {
+            clang,
+            libclang_dir: sysroot_libdir,
+            llvm_symbolizer,
+            lld,
+        }
     }
 
     pub fn populate_env(&self, cmd: &mut Command) {
-        cmd.env("BORSAN_LLVM_SYMBOLIZER", &self.clang);
-        cmd.env("BORSAN_LLD", &self.lld);
+        cmd.env("CS_LLVM_SYMBOLIZER", &self.clang);
+        cmd.env("CS_LLD", &self.lld);
         // bindgen's clang-sys dependency requires these variables
         // to be set so that it uses our clang to parse headers.
         cmd.env("LIBCLANG_PATH", &self.libclang_dir);
@@ -52,9 +55,14 @@ impl LlvmTools {
     pub fn from_env() -> Self {
         let libclang_dir = expect_env_path("LIBCLANG_PATH");
         let clang = expect_env_path("CLANG_PATH");
-        let llvm_symbolizer = expect_env_path("BORSAN_LLVM_SYMBOLIZER");
-        let lld = expect_env_path("BORSAN_LLD");
-        Self { clang, libclang_dir, llvm_symbolizer, lld }
+        let llvm_symbolizer = expect_env_path("CS_LLVM_SYMBOLIZER");
+        let lld = expect_env_path("CS_LLD");
+        Self {
+            clang,
+            libclang_dir,
+            llvm_symbolizer,
+            lld,
+        }
     }
 }
 
@@ -70,7 +78,10 @@ fn assert_rustc_llvm_version(binary: &PathBuf, expected: &LlvmVersion) -> LlvmVe
     let binary_name = binary.file_name().unwrap();
 
     let version = try_parse_llvm_version(&output).unwrap_or_else(|| {
-        show_error!("Unable to parse LLVM version for `{}`, found:\n{output}", binary.display());
+        show_error!(
+            "Unable to parse LLVM version for `{}`, found:\n{output}",
+            binary.display()
+        );
     });
 
     if version != *expected {
@@ -120,17 +131,17 @@ impl LibCxx {
 
     /// Returns the libcxx installation, if there is one.
     pub fn locate() -> Option<PathBuf> {
-        if let Some(dir) = borsan_var_os("BORSAN_LIBCXX") {
+        if let Some(dir) = var_os("CS_LIBCXX") {
             return (!dir.is_empty()).then(|| dir.into());
         }
-        let install_dir = Self::install_dir(Path::new(&borsan_var_os("BORSAN_SYSROOT")?));
+        let install_dir = Self::install_dir(Path::new(&var_os("CS_SYSROOT")?));
         Self::stamp(&install_dir).exists().then_some(install_dir)
     }
 
     /// Builds `libc++.a`, replacing any existing installation.
     /// This contains `libc++abi.a`, providing a single instrumented archive
     /// that we can link via `-lc++`.
-    pub fn build(deps: &Dependencies, llvm_tools: &LlvmTools, env: &EnvConfig) {
+    pub fn build(_deps: &Dependencies, llvm_tools: &LlvmTools, env: &EnvConfig) {
         for tool in ["cmake", "ninja"] {
             if which::which(tool).is_err() {
                 show_error!("Unable to build libc++: `{tool}` is not installed.");
@@ -139,7 +150,10 @@ impl LibCxx {
         let clang = &llvm_tools.clang;
         let clangxx = clang.with_file_name("clang++");
         if !clangxx.exists() {
-            show_error!("Unable to build libc++: `{}` does not exist.", clangxx.display());
+            show_error!(
+                "Unable to build libc++: `{}` does not exist.",
+                clangxx.display()
+            );
         }
 
         let runtimes = Sysroot::host(env).join("runtimes");
@@ -151,7 +165,7 @@ impl LibCxx {
         });
 
         let run = |cmd: &mut Command| {
-            debug_cmd("[cargo-borsan libcxx]", env.verbose, cmd);
+            debug_cmd("[cargo-sanitize libcxx]", env.verbose, cmd);
             let status = cmd.stdin(Stdio::null()).stdout(io::stderr()).status();
             if !status.is_ok_and(|status| status.success()) {
                 show_error!("Failed to build libc++.\n - using: {cmd:?}");
@@ -159,18 +173,19 @@ impl LibCxx {
         };
 
         if !env.quiet {
-            eprintln!("Building an instrumented libc++ in `{}`...", install_dir.display());
+            eprintln!(
+                "Building an instrumented libc++ in `{}`...",
+                install_dir.display()
+            );
         }
 
         // Instrument libcxx with the same flags that we pass to clang. We only build static
         // libraries, which resolve their references to the runtime from the instrumented
         // program via flags passed to the Rust compiler (`-Lnative=<sysroot>/libcxx/lib`)
         // FIXME: support for C++ libraries that use Rust components as a dependency.
-        // This will likely involve "factoring out" components of `cargo-borsan` into an intermediate
+        // This will likely involve "factoring out" components of `cargo-sanitize` into an intermediate
         // CLI utility that can be invoked directly to provide necessary flags and setup artifacts for
-        // use by `cargo-borsan` and other build systems.
-        let cflags = bsan_cflags(deps).join(" ");
-        let ldflags = bsan_ldflags(env, deps, llvm_tools).join(" ");
+        // use by `cargo-sanitize` and other build systems.
 
         let build_dir = tempfile::tempdir()
             .unwrap_or_else(|err| show_error!("failed to create build directory: {err}"));
@@ -189,9 +204,6 @@ impl LibCxx {
             ("CMAKE_C_COMPILER", &clang.display().to_string()),
             ("CMAKE_CXX_COMPILER", &clangxx.display().to_string()),
             ("CMAKE_POSITION_INDEPENDENT_CODE", "TRUE"),
-            ("CMAKE_C_FLAGS", &cflags),
-            ("CMAKE_CXX_FLAGS", &cflags),
-            ("CMAKE_EXE_LINKER_FLAGS", &ldflags),
             ("LIBCXX_ENABLE_SHARED", "OFF"),
             ("LIBCXXABI_ENABLE_SHARED", "OFF"),
             ("LIBUNWIND_ENABLE_SHARED", "OFF"),
@@ -202,9 +214,17 @@ impl LibCxx {
             .arg(&runtimes)
             .arg("-B")
             .arg(build_dir.path())
-            .args(defines.iter().map(|(key, value)| format!("-D{key}={value}"))));
+            .args(
+                defines
+                    .iter()
+                    .map(|(key, value)| format!("-D{key}={value}")),
+            ));
         let targets = ["install-cxx", "install-cxxabi", "install-unwind"];
-        run(cmake_build().arg("--build").arg(build_dir.path()).arg("--target").args(targets));
+        run(cmake_build()
+            .arg("--build")
+            .arg(build_dir.path())
+            .arg("--target")
+            .args(targets));
 
         fs::write(&stamp, "")
             .unwrap_or_else(|err| show_error!("Failed to write `{}`: {err}", stamp.display()));

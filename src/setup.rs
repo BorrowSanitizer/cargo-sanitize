@@ -1,3 +1,4 @@
+#![allow(unused)]
 use std::env;
 use std::ffi::OsStr;
 use std::hash::{DefaultHasher, Hasher};
@@ -28,29 +29,39 @@ impl EnvConfig {
         let quiet = has_arg_flag("-q") || has_arg_flag("--quiet");
         let lto = has_arg_flag("--lto");
         let nop = has_arg_flag("--nop");
-        Self { verbose, quiet, lto, nop }
+        Self {
+            verbose,
+            quiet,
+            lto,
+            nop,
+        }
     }
 
     pub fn from_env() -> Self {
-        let verbose = env::var_os("BORSAN_VERBOSE").is_some();
-        let quiet = env::var_os("BORSAN_QUIET").is_some();
-        let lto = env::var_os("BORSAN_LTO").is_some();
-        let nop: bool = env::var_os("BORSAN_NOP").is_some();
-        Self { verbose, quiet, lto, nop }
+        let verbose = env::var_os("CS_VERBOSE").is_some();
+        let quiet = env::var_os("CS_QUIET").is_some();
+        let lto = env::var_os("CS_LTO").is_some();
+        let nop: bool = env::var_os("CS_NOP").is_some();
+        Self {
+            verbose,
+            quiet,
+            lto,
+            nop,
+        }
     }
 
     pub fn populate_env(&self, cmd: &mut Command) {
         if self.verbose {
-            cmd.env("BORSAN_VERBOSE", "1");
+            cmd.env("CS_VERBOSE", "1");
         }
         if self.quiet {
-            cmd.env("BORSAN_QUIET", "1");
+            cmd.env("CS_QUIET", "1");
         }
         if self.lto {
-            cmd.env("BORSAN_LTO", "1");
+            cmd.env("CS_LTO", "1");
         }
         if self.nop {
-            cmd.env("BORSAN_NOP", "1");
+            cmd.env("CS_NOP", "1");
         }
     }
 }
@@ -64,7 +75,7 @@ pub struct Dependencies {
 impl Dependencies {
     pub fn setup(version: &VersionMeta, host_sysroot: &Sysroot) -> Self {
         let ensure_library_var = |var: &str, sysroot: &Sysroot, libname: &str| {
-            borsan_var_os(var).map(|o| o.into()).or_else(|| {
+            var_os(var).map(|o| o.into()).or_else(|| {
                 let plugin: PathBuf = (*sysroot).join("lib").join(libname).to_path_buf();
                 if plugin.exists() { Some(plugin) } else { None }
             })
@@ -74,8 +85,7 @@ impl Dependencies {
             show_error!("Unable to resolve the LLVM version for the current `rustc`.");
         };
         let llvm_pass_name = format!("{LLVM_PLUGIN}-{}.so", llvm_version.major);
-        let Some(llvm_pass) = ensure_library_var("BORSAN_PLUGIN", host_sysroot, &llvm_pass_name)
-        else {
+        let Some(llvm_pass) = ensure_library_var("CS_PLUGIN", host_sysroot, &llvm_pass_name) else {
             show_error!(
                 "failed to locate the BorrowSanitizer LLVM plugin ({llvm_pass_name}) within the host sysroot: {}",
                 host_sysroot.display()
@@ -83,8 +93,7 @@ impl Dependencies {
         };
 
         let rust_runtime_name = format!("{RUST_RT}.a");
-        let Some(rust_runtime) =
-            ensure_library_var("BORSAN_RT_RUST", host_sysroot, &rust_runtime_name)
+        let Some(rust_runtime) = ensure_library_var("CS_RT_RUST", host_sysroot, &rust_runtime_name)
         else {
             show_error!(
                 "failed to locate the BorrowSanitizer core runtime ({rust_runtime_name}) within the host sysroot."
@@ -102,34 +111,41 @@ impl Dependencies {
                 );
             }
         };
-        let Some(llvm_runtime) =
-            ensure_library_var("BORSAN_RT_LLVM", host_sysroot, &llvm_runtime_name)
+        let Some(llvm_runtime) = ensure_library_var("CS_RT_LLVM", host_sysroot, &llvm_runtime_name)
         else {
             show_error!(
                 "failed to locate the BorrowSanitizer LLVM runtime ({llvm_runtime_name}) within the host sysroot."
             );
         };
 
-        Self { rust_runtime, llvm_runtime, llvm_pass }
+        Self {
+            rust_runtime,
+            llvm_runtime,
+            llvm_pass,
+        }
     }
 
     pub fn populate_env(&self, cmd: &mut Command) {
-        cmd.env("BORSAN_RT_LLVM", &self.llvm_runtime);
-        cmd.env("BORSAN_RT_RUST", &self.rust_runtime);
-        cmd.env("BORSAN_PLUGIN", &self.llvm_pass);
+        cmd.env("CS_RT_LLVM", &self.llvm_runtime);
+        cmd.env("CS_RT_RUST", &self.rust_runtime);
+        cmd.env("CS_PLUGIN", &self.llvm_pass);
     }
 
     pub fn from_env() -> Self {
-        let llvm_runtime = expect_env_path("BORSAN_RT_LLVM");
-        let rust_runtime = expect_env_path("BORSAN_RT_RUST");
-        let llvm_pass = expect_env_path("BORSAN_PLUGIN");
-        Self { rust_runtime, llvm_runtime, llvm_pass }
+        let llvm_runtime = expect_env_path("CS_RT_LLVM");
+        let rust_runtime = expect_env_path("CS_RT_RUST");
+        let llvm_pass = expect_env_path("CS_PLUGIN");
+        Self {
+            rust_runtime,
+            llvm_runtime,
+            llvm_pass,
+        }
     }
 
     pub fn llvm_runtime(&self) -> (PathBuf, String) {
         Self::rt_include(&self.llvm_runtime).unwrap_or_else(|| {
             show_error!(
-                "Invalid format for LLVM runtime (`BORSAN_RT_LLVM`): {}",
+                "Invalid format for LLVM runtime (`CS_RT_LLVM`): {}",
                 self.llvm_runtime.display()
             )
         })
@@ -138,7 +154,7 @@ impl Dependencies {
     pub fn rust_runtime(&self) -> (PathBuf, String) {
         Self::rt_include(&self.rust_runtime).unwrap_or_else(|| {
             show_error!(
-                "Invalid format for LLVM runtime (`BORSAN_RT_RUST`): {}",
+                "Invalid format for LLVM runtime (`CS_RT_RUST`): {}",
                 self.llvm_runtime.display()
             )
         })
@@ -153,8 +169,8 @@ impl Dependencies {
     }
 }
 
-/// Performs the setup required to make `cargo borsan` work: Getting a custom-built libstd. Then sets
-/// `BORSAN_SYSROOT`. Skipped if `BORSAN_SYSROOT` is already set, in which case we expect the user has
+/// Performs the setup required to make `cargo CS` work: Getting a custom-built libstd. Then sets
+/// `CS_SYSROOT`. Skipped if `CS_SYSROOT` is already set, in which case we expect the user has
 /// done all this already.
 pub fn setup_sysroot(
     subcommand: &BsanCommand,
@@ -173,8 +189,8 @@ pub fn setup_sysroot(
     let show_setup =
         only_setup && !print_sysroot && !print_rustflags && !print_cxxflags && !print_ldflags;
 
-    if !only_setup && let Some(sysroot) = borsan_var_os("BORSAN_SYSROOT") {
-        // Skip setup step if BORSAN_SYSROOT is explicitly set, *unless* we are `cargo borsan setup`.
+    if !only_setup && let Some(sysroot) = var_os("CS_SYSROOT") {
+        // Skip setup step if CS_SYSROOT is explicitly set, *unless* we are `cargo CS setup`.
         if print_sysroot {
             println!("{}", sysroot.display());
         }
@@ -182,7 +198,7 @@ pub fn setup_sysroot(
     }
 
     // Determine where the rust sources are located.  The env var trumps auto-detection.
-    let rust_src_env_var = borsan_var_os("BORSAN_LIB_SRC");
+    let rust_src_env_var = var_os("CS_LIB_SRC");
     let rust_src = match rust_src_env_var {
         Some(path) => {
             let path = PathBuf::from(path);
@@ -207,7 +223,10 @@ pub fn setup_sysroot(
         }
     };
     if !rust_src.exists() {
-        show_error!("given Rust source directory `{}` does not exist.", rust_src.display());
+        show_error!(
+            "given Rust source directory `{}` does not exist.",
+            rust_src.display()
+        );
     }
     if rust_src.file_name().and_then(OsStr::to_str) != Some("library") {
         show_error!(
@@ -220,29 +239,34 @@ pub fn setup_sysroot(
     let target = rustc_version.host.as_str();
 
     // Sysroot configuration and build details.
-    let no_std = match borsan_var_os("BORSAN_NO_STD") {
+    let no_std = match var_os("CS_NO_STD") {
         None =>
         // No-std heuristic taken from rust/src/bootstrap/config.rs
         // (https://github.com/rust-lang/rust/blob/25b5af1b3a0b9e2c0c57b223b2d0e3e203869b2c/src/bootstrap/config.rs#L549-L555).
+        {
             target.contains("-none")
                 || target.contains("nvptx")
                 || target.contains("switch")
-                || target.contains("-uefi"),
+                || target.contains("-uefi")
+        }
         Some(val) => val != "0",
     };
     let sysroot_config = if no_std {
         SysrootConfig::NoStd
     } else {
         SysrootConfig::WithStd {
-            std_features: ["panic-unwind", "backtrace"].into_iter().map(Into::into).collect(),
+            std_features: ["panic-unwind", "backtrace"]
+                .into_iter()
+                .map(Into::into)
+                .collect(),
         }
     };
     let cargo_cmd = {
         let mut command = Cargo::cmd();
         // Use Miri as rustc to build a libstd compatible with us (and use the right flags).
-        // We set ourselves (`cargo-borsan`) instead of bsan directly to be able to patch the flags
+        // We set ourselves (`cargo-sanitize`) instead of bsan directly to be able to patch the flags
         // for `libpanic_abort` (usually this is done by bootstrap but we have to do it ourselves).
-        // The `BORSAN_CALLED_FROM_SETUP` will mean we dispatch to `phase_setup_rustc`.
+        // The `CS_CALLED_FROM_SETUP` will mean we dispatch to `phase_setup_rustc`.
         // However, when we are running in bootstrap, we cannot just overwrite `RUSTC`,
         // because we still need bootstrap to distinguish between host and target crates.
         // In that case we overwrite `RUSTC_REAL` instead which determines the rustc used
@@ -250,9 +274,9 @@ pub fn setup_sysroot(
         let cargo_bsan_path = std::env::current_exe().expect("current executable path invalid");
         command.env("RUSTC", &cargo_bsan_path);
 
-        command.env("BORSAN_CALLED_FROM_SETUP", "1");
-        // BSAN expects `BORSAN_SYSROOT` to be set when invoked in target mode. Even if that directory is empty.
-        command.env("BORSAN_SYSROOT", sysroot_dir.as_os_str());
+        command.env("CS_CALLED_FROM_SETUP", "1");
+        // BSAN expects `CS_SYSROOT` to be set when invoked in target mode. Even if that directory is empty.
+        command.env("CS_SYSROOT", sysroot_dir.as_os_str());
         // Make sure there are no other wrappers getting in our way (Cc
         // https://github.com/rust-lang/miri/issues/1421,
         // https://github.com/rust-lang/miri/issues/2429). Looks like setting
@@ -280,15 +304,22 @@ pub fn setup_sysroot(
     // But keep the overflow checks, they are cheap. This completely overwrites flags
     // the user might have set, which is consistent with normal `cargo build` that does
     // not apply `RUSTFLAGS` to the sysroot either.
-    let mut rustflags: Vec<String> =
-        ["-Cdebug-assertions=off", "-Coverflow-checks=on", "-Cdebuginfo=2", "-Cembed-bitcode"]
-            .into_iter()
-            .map(Into::into)
-            .collect();
+    let mut rustflags: Vec<String> = [
+        "-Cdebug-assertions=off",
+        "-Coverflow-checks=on",
+        "-Cdebuginfo=2",
+        "-Cembed-bitcode",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
     // A cached sysroot is only rebuilt when its sources, its flags, or rustc change. The
     // instrumentation pass is none of these, so we make its contents part of the flags.
     // Otherwise, a sysroot instrumented by an older pass would be reused with a newer runtime.
-    rustflags.push(format!("--cfg=bsan_pass=\"{:016x}\"", hash_file(&deps.llvm_pass)));
+    rustflags.push(format!(
+        "--cfg=bsan_pass=\"{:016x}\"",
+        hash_file(&deps.llvm_pass)
+    ));
     rustflags.push("--check-cfg=cfg(bsan_pass,values(any()))".into());
 
     let mut after_build_output = String::new(); // what should be printed when the build is done.
@@ -324,13 +355,14 @@ pub fn setup_sysroot(
         .build_from_source(&rust_src);
 
     match status {
-        Ok(SysrootStatus::AlreadyCached) =>
+        Ok(SysrootStatus::AlreadyCached) => {
             if !env.quiet && show_setup {
                 eprintln!(
                     "A sysroot for BorrowSanitizer is already available in `{}`.",
                     sysroot_dir.display()
                 );
-            },
+            }
+        }
         Ok(SysrootStatus::SysrootBuilt) => {
             // Print what `notify` prepared.
             eprint!("{after_build_output}");
@@ -343,7 +375,7 @@ pub fn setup_sysroot(
         println!("{}", sysroot_dir.display());
     }
 
-    unsafe { env::set_var("BORSAN_SYSROOT", sysroot_dir.as_os_str()) }
+    unsafe { env::set_var("CS_SYSROOT", sysroot_dir.as_os_str()) }
 }
 
 /// Hashes the contents of the given file.

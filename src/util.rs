@@ -131,7 +131,12 @@ pub fn ask_to_run(mut cmd: Command, ask: bool, text: &str) {
         eprintln!("Running `{cmd:?}` to {text}.");
     }
 
-    if cmd.status().unwrap_or_else(|_| panic!("failed to execute {cmd:?}")).success().not() {
+    if cmd
+        .status()
+        .unwrap_or_else(|_| panic!("failed to execute {cmd:?}"))
+        .success()
+        .not()
+    {
         show_error!("failed to {}", text);
     }
 }
@@ -140,7 +145,11 @@ pub struct Cargo;
 
 impl Cargo {
     pub fn get_target_dir() -> PathBuf {
-        Self::metadata().target_directory.clone().into_std_path_buf().join("bsan")
+        Self::metadata()
+            .target_directory
+            .clone()
+            .into_std_path_buf()
+            .join("bsan")
     }
     pub fn cmd() -> Command {
         // Honor the `CARGO` env var if set, otherwise look for `cargo` in PATH.
@@ -150,15 +159,17 @@ impl Cargo {
 
     pub fn metadata() -> Metadata {
         // This will honor the `CARGO` env var the same way our `cargo()` does.
-        MetadataCommand::new().no_deps().other_options(Self::extra_flags()).exec().unwrap_or_else(
-            |err| {
+        MetadataCommand::new()
+            .no_deps()
+            .other_options(Self::extra_flags())
+            .exec()
+            .unwrap_or_else(|err| {
                 if let cargo_metadata::Error::CargoMetadata { stderr } = err {
                     show_error!("{stderr}")
                 } else {
                     show_error!("{err}")
                 }
-            },
-        )
+            })
     }
 
     // Computes the extra flags that need to be passed to cargo to make it behave like the current
@@ -197,8 +208,8 @@ pub fn clean_target_dir() {
     }
 }
 
-pub fn borsan_var_os(key: &str) -> Option<OsString> {
-    env::var_os(key).or_else(|| env::var_os(key.replacen("BORSAN_", "BSAN_", 1)))
+pub fn var_os(key: &str) -> Option<OsString> {
+    env::var_os(key).or_else(|| env::var_os(key.replacen("CS_", "BSAN_", 1)))
 }
 
 pub fn expect_env(key: &str) -> OsString {
@@ -208,19 +219,23 @@ pub fn expect_env(key: &str) -> OsString {
 pub fn expect_env_path(key: &str) -> PathBuf {
     let path: PathBuf = expect_env(key).into();
     if !path.exists() {
-        panic!("the path set for `{key}` does not exist: {}", path.display())
+        panic!(
+            "the path set for `{key}` does not exist: {}",
+            path.display()
+        )
     }
     path
 }
 
 pub fn env_or_host(key: &str, binary: &str) -> PathBuf {
-    let path =
-        borsan_var_os(key).map(|p| Some(p.into())).unwrap_or_else(|| which::which(binary).ok());
+    let path = var_os(key)
+        .map(|p| Some(p.into()))
+        .unwrap_or_else(|| which::which(binary).ok());
     path.expect("unable to locate `{binary}`")
 }
 
 pub fn rustc_path() -> PathBuf {
-    env_or_host("BORSAN_ORIG_RUSTC", "rustc")
+    env_or_host("CS_ORIG_RUSTC", "rustc")
 }
 
 pub fn rustc() -> Command {
@@ -228,7 +243,7 @@ pub fn rustc() -> Command {
 }
 
 pub fn rustdoc_path() -> PathBuf {
-    env_or_host("BORSAN_ORIG_RUSTDOC", "rustdoc")
+    env_or_host("CS_ORIG_RUSTDOC", "rustdoc")
 }
 
 pub fn rustdoc() -> Command {
@@ -252,13 +267,15 @@ impl Sysroot {
     pub fn host(env: &EnvConfig) -> Self {
         let mut cmd = rustc();
         cmd.args(["--print", "sysroot"]);
-        debug_cmd("[cargo-borsan rustc]", env.verbose, &cmd);
+        debug_cmd("[cargo-sanitize rustc]", env.verbose, &cmd);
         let libdir = exec_stdout(cmd);
-        Self { root: PathBuf::from(libdir.trim()) }
+        Self {
+            root: PathBuf::from(libdir.trim()),
+        }
     }
 
     pub fn target(config: &EnvConfig) -> Self {
-        let root = match borsan_var_os("BORSAN_SYSROOT") {
+        let root = match var_os("CS_SYSROOT") {
             Some(dir) => PathBuf::from(dir),
             None => {
                 let target_prefix = if config.lto { "bsan-lto" } else { "bsan" };
@@ -320,7 +337,10 @@ pub fn create_symlink(target: &Path, link_name: &str) -> io::Result<PathBuf> {
     let link_path = temp_dir.join(link_name);
 
     if let Ok(metadata) = symlink_metadata(&link_path) {
-        assert!(metadata.is_symlink(), "unexpected, non-symlink file: {link_path:?}");
+        assert!(
+            metadata.is_symlink(),
+            "unexpected, non-symlink file: {link_path:?}"
+        );
         if fs::read_link(&link_path)? == target {
             return Ok(link_path);
         }
